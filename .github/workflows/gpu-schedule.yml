@@ -58,6 +58,11 @@ jobs:
                       status = response.status
               except urllib.error.HTTPError as error:
                   source = 'studio' if error.headers.get('x-h3-clock') == 'worker' else 'upstream'
+                  reasons = {'endpoint', 'credential', 'format', 'algorithm', 'issuer', 'audience',
+                             'repository', 'workflow', 'subject', 'expiry', 'key', 'signature'}
+                  reason = error.headers.get('x-h3-clock-reason')
+                  if source == 'studio' and reason in reasons:
+                      source += '/' + reason
                   if error.headers.get('cf-mitigated') == 'challenge':
                       source = 'edge-challenge'
                   raise RuntimeError(f'Clock request returned HTTP {error.code} ({source}).') from None
