@@ -7,7 +7,8 @@ const source = ts.transpile(readFileSync('lib/github-schedule-clock.ts', 'utf8')
   target: ts.ScriptTarget.ES2022,
   module: ts.ModuleKind.ESNext,
 });
-const {verifyGithubClock, githubClockUrl} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const {githubClockFailure, githubClockUrl} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const verifyGithubClock = async request => (await githubClockFailure(request)) === null;
 const encode = object => Buffer.from(JSON.stringify(object)).toString('base64url');
 
 test('only a signed token for the official clock on main may tick this deployment', async t => {
@@ -41,6 +42,11 @@ test('only a signed token for the official clock on main may tick this deploymen
   }
   assert.equal(await verifyGithubClock(await request({}, 'https://fork.example/api/gpu-clock/github')), false);
   assert.equal(await verifyGithubClock(await request({}, githubClockUrl, 'none')), false);
+  const canonical = await request({}, 'https://colab-h3-songyin-studio.jojohsu.chatgpt.site/api/gpu-clock/github');
+  canonical.headers.set('x-h3-github-oidc', canonical.headers.get('authorization'));
+  canonical.headers.delete('authorization');
+  assert.equal(await githubClockFailure(canonical), null);
+  assert.equal(await githubClockFailure(await request({aud:'other'})), 'audience');
   const changed = await request();
   const pieces = changed.headers.get('Authorization').split('.');
   const signature = Buffer.from(pieces[2], 'base64url');

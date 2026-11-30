@@ -27,8 +27,8 @@
 
   function clockSources() {
     return [
-      { label: 'Google', at: saved?.clock?.googleLastSeenAt, maxAge: 5 },
-      { label: 'GitHub', at: saved?.clock?.githubLastSeenAt, maxAge: 20 },
+      { label: 'Google（每分鐘檢查）', at: saved?.clock?.googleLastSeenAt, maxAge: 5 },
+      { label: 'GitHub（每 5 分鐘檢查）', at: saved?.clock?.githubLastSeenAt, maxAge: 20 },
     ].filter(source => Number.isFinite(source.at)).map(source => ({
       ...source, healthy: Date.now() - source.at <= source.maxAge * 60000,
     }));
