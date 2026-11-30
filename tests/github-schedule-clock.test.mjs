@@ -16,7 +16,8 @@ test('only a signed token for the official clock on main may tick this deploymen
   const keys = await crypto.subtle.generateKey({...algorithm, modulusLength:2048, publicExponent:new Uint8Array([1,0,1])}, true, ['sign','verify']);
   const jwk = {...await crypto.subtle.exportKey('jwk', keys.publicKey), kid:'test-rotation', alg:'RS256'};
   const issuer = 'https://token.actions.githubusercontent.com';
-  t.mock.method(globalThis, 'fetch', async url => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'manual');
     assert.equal(url, issuer + '/.well-known/jwks');
     return Response.json({keys:[jwk]});
   });

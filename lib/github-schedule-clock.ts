@@ -15,6 +15,10 @@ export const githubClockUrl = 'https://colab.aiarttw.com/api/gpu-clock/github';
 const platformClockUrl = 'https://colab-h3-songyin-studio.jojohsu.chatgpt.site/api/gpu-clock/github';
 const trustedUrls = new Set([githubClockUrl, platformClockUrl]);
 
+export class GithubKeyError extends Error {
+  constructor(readonly code: string) { super(code); }
+}
+
 type SigningKey = JsonWebKey & {kid: string};
 let cached: {fetched: number; keys: SigningKey[]} | undefined;
 let refresh: Promise<SigningKey[]> | undefined;
@@ -27,14 +31,17 @@ async function signingKey(kid: string) {
   if (!refresh) {
     refresh = (async () => {
       const response = await fetch(issuer + '/.well-known/jwks', {
-        redirect: 'error',
+        headers: {Accept:'application/json', 'User-Agent':'BirdnestH3Studio-GPUClock/1.0'},
+        // Older workerd rejects redirect:'error' before making the request.
+        redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error('Cannot read GitHub signing keys');
-      const document: {keys: SigningKey[]} = await response.json();
+      }).catch(() => { throw new GithubKeyError('key-fetch'); });
+      if (!response.ok) throw new GithubKeyError('key-http-' + response.status);
+      const document = await response.json().catch(() => { throw new GithubKeyError('key-json'); }) as {keys: SigningKey[]};
+      if (!Array.isArray(document?.keys)) throw new GithubKeyError('key-format');
       const keys = document.keys.filter(key => key.kty === 'RSA' && (!key.use || key.use === 'sig') &&
         (!key.alg || key.alg === 'RS256') && typeof key.kid === 'string');
-      if (!keys.length) throw new Error('Missing GitHub signing keys');
+      if (!keys.length) throw new GithubKeyError('key-empty');
       cached = {fetched: Date.now(), keys};
       return keys;
     })().finally(() => { refresh = undefined; });
@@ -72,7 +79,10 @@ export async function githubClockFailure(request: Request): Promise<string | nul
   const key = await signingKey(header.kid);
   if (!key) return 'key';
   const algorithm = {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'};
-  const publicKey = await crypto.subtle.importKey('jwk', key, algorithm, false, ['verify']);
-  const valid = await crypto.subtle.verify(algorithm, publicKey, signature, new TextEncoder().encode(match[1] + '.' + match[2]));
+  // Only public RSA parameters are needed. Optional certificate fields differ between providers.
+  const publicKey = await crypto.subtle.importKey('jwk', {kty:'RSA', e:key.e, n:key.n}, algorithm, false, ['verify'])
+    .catch(() => { throw new GithubKeyError('key-import'); });
+  const valid = await crypto.subtle.verify(algorithm, publicKey, signature, new TextEncoder().encode(match[1] + '.' + match[2]))
+    .catch(() => { throw new GithubKeyError('key-verify'); });
   return valid ? null : 'signature';
 }
