@@ -77,8 +77,8 @@ async function markReleased(s:Runtime){
   s.data.message=timeLimitReached?'已達設定的 GPU 運行上限，Colab 已釋放執行階段。':s.phase==='awaiting_drive'
     ?'等待 Drive 授權的時間已到，Colab 已釋放 GPU。請重新啟動後接續授權。'
     :'Colab 執行階段已釋放。';
-  if(timeLimitReached&&s.data.jobIds?.length){
-    const result=JSON.stringify({error:'已達 GPU 運行上限，這項工作可重新送出。'});
+  if(s.data.jobIds?.length){
+    const result=JSON.stringify({error:timeLimitReached?'已達 GPU 運行上限，這項工作可重新送出。':'Colab 執行階段已釋放，這項工作可重新送出。'});
     await db().batch(s.data.jobIds.map((id:string)=>db().prepare(
       "UPDATE songyin_jobs SET state='error',result=?,updated_at=? WHERE owner=? AND id=? AND state IN ('queued','running')"
     ).bind(result,now(),s.data.jobOwner||s.owner,id)));
@@ -103,7 +103,28 @@ async function refreshProxy(s:Runtime){
 
 async function failAndStop(s:Runtime,message:string){s.data.message=message;try{if(s.data.endpoint)await release(s.owner,s.data.endpoint);s.phase='error';s.data.driveReady=false;delete s.data.proxy}catch{s.phase='stop_failed';s.data.message=message+'；自動釋放尚未確認，請按「停止並釋放 GPU」。'}await save(s)}
 export async function withLock<T>(user:string,fn:(s:Runtime)=>Promise<T>){const lease=now()+240000;const claim=await db().prepare('UPDATE songyin_colab_runtime SET lease_until=? WHERE owner=? AND lease_until<?').bind(lease,user,now()).run();if(!claim.meta.changes)throw new ControlError('前一個 Colab 操作仍在處理，請稍候。',409);try{const s=await getRuntime(user);if(!s)throw new ControlError('請先啟動 GPU');return await fn(s)}finally{await db().prepare('UPDATE songyin_colab_runtime SET lease_until=0 WHERE owner=? AND lease_until=?').bind(user,lease).run()}}
-export async function startRuntime(user:string,settings:any){const selected=validateSettings(settings);const current=await getRuntime(user);if(active(current))return {runtime:publicRuntime(current)};const usage=await colab(user,'ccu-info');if(typeof usage.currentBalance==='number'&&usage.currentBalance<5)throw new ControlError('Colab 剩餘運算單元不足 5 CU，請先補足額度。');const nbh=crypto.randomUUID().replace(/-/g,'_').padEnd(44,'.');const data=await seal(user,{createdAt:now(),lastActivity:now(),session:crypto.randomUUID(),message:'正在向 Colab 申請 '+selected.gpu+' GPU'});await db().prepare("INSERT INTO songyin_colab_runtime(owner,nbh,gpu,phase,data,settings,updated_at) VALUES(?,?,?,'assigning',?,?,?) ON CONFLICT(owner) DO UPDATE SET nbh=excluded.nbh,gpu=excluded.gpu,phase=excluded.phase,data=excluded.data,settings=excluded.settings,lease_until=0,updated_at=excluded.updated_at WHERE songyin_colab_runtime.phase IN ('stopped','error') AND songyin_colab_runtime.lease_until<?").bind(user,nbh,selected.gpu,data,JSON.stringify(selected),now(),now()).run();return {runtime:publicRuntime(await getRuntime(user))}}
+export async function startRuntime(user:string,settings:any,scheduledNbh?:string,scheduledFor?:number){
+  const selected=validateSettings(settings);
+  const current=await getRuntime(user);
+  if(active(current)||(scheduledNbh&&current?.nbh===scheduledNbh))return {runtime:publicRuntime(current)};
+  const usage=await colab(user,'ccu-info');
+  if(typeof usage.currentBalance==='number'&&usage.currentBalance<5){
+    throw new ControlError('Colab 剩餘運算單元不足 5 CU，請先補足額度。');
+  }
+  const nbh=scheduledNbh??crypto.randomUUID().replace(/-/g,'_').padEnd(44,'.');
+  const time=now();
+  const data=await seal(user,{
+    createdAt:time,lastActivity:time,session:crypto.randomUUID(),message:'正在向 Colab 申請 '+selected.gpu+' GPU',
+    ...(scheduledFor?{scheduledFor}:{}),
+  });
+  await db().prepare(`INSERT INTO songyin_colab_runtime(owner,nbh,gpu,phase,data,settings,updated_at)
+    VALUES(?,?,?,'assigning',?,?,?) ON CONFLICT(owner) DO UPDATE SET nbh=excluded.nbh,gpu=excluded.gpu,
+    phase=excluded.phase,data=excluded.data,settings=excluded.settings,lease_until=0,updated_at=excluded.updated_at
+    WHERE songyin_colab_runtime.phase IN ('stopped','error') AND songyin_colab_runtime.lease_until<?
+    AND songyin_colab_runtime.nbh<>excluded.nbh`
+  ).bind(user,nbh,selected.gpu,data,JSON.stringify(selected),time,time).run();
+  return {runtime:publicRuntime(await getRuntime(user))};
+}
 const pyJSON=(v:unknown)=>'json.loads('+JSON.stringify(JSON.stringify(v))+')';
 async function bootstrap(s:Runtime){const config=runtimeControl(s,{busy:true,deadline:now()/1000+600,started:now()/1000,last_activity:now()/1000});const result=await execute(s.data.proxy,s.data.kernel,s.data.session,`import os, json, time, subprocess, sys
 from pathlib import Path
@@ -243,8 +264,9 @@ async function mountDrive(s:Runtime,resume:boolean){
   await markDriveReady(s);
 }
 
-export async function advanceRuntime(user:string,resume=false,recheckAssignment=false){
+export async function advanceRuntime(user:string,resume=false,recheckAssignment=false,expectedNbh?:string){
   return withLock(user,async s=>{
+    if(expectedNbh&&expectedNbh!==s.nbh)return {runtime:publicRuntime(s)};
     const step=s.phase;
     try{
       if(step==='assigning'){
@@ -308,8 +330,11 @@ export async function advanceRuntime(user:string,resume=false,recheckAssignment=
     }
   });
 }
-export async function stopRuntime(user:string){
+export async function stopRuntime(user:string,scheduled?:{target:string;cutoff:number}){
   return withLock(user,async s=>{
+    if(scheduled&&(s.nbh!==scheduled.target||(s.data.scheduledFor??s.data.createdAt)>scheduled.cutoff||!active(s))){
+      return {runtime:publicRuntime(s)};
+    }
     if(s.phase==='assigning'&&!s.data.endpoint){
       const a=await colab(user,'assign','GET',assignmentQuery(s),undefined,undefined,45000);
       if(a.endpoint){
@@ -317,7 +342,10 @@ export async function stopRuntime(user:string){
         await save(s);
       }
     }
-    if(s.data.endpoint){
+    // The watchdog may already have released this endpoint while the page was closed.
+    const alreadyReleased=scheduled&&s.data.endpoint&&s.phase!=='assigning'&&!isAllocating(s)&&
+      !(await listAssignments(s)).some((item:any)=>item.endpoint===s.data.endpoint);
+    if(s.data.endpoint&&!alreadyReleased){
       await release(user,s.data.endpoint);
       const assignments=await listAssignments(s);
       if(assignments.some((a:any)=>a.endpoint===s.data.endpoint)){
@@ -326,6 +354,12 @@ export async function stopRuntime(user:string){
         await save(s);
         return {runtime:publicRuntime(s)};
       }
+    }
+    if(scheduled&&s.data.jobIds?.length){
+      const result=JSON.stringify({error:'已到每日排程關機時間，這項工作可重新送出。'});
+      await db().batch(s.data.jobIds.map((id:string)=>db().prepare(
+        "UPDATE songyin_jobs SET state='error',result=?,updated_at=? WHERE owner=? AND id=? AND state IN ('queued','running')"
+      ).bind(result,now(),s.data.jobOwner||user,id)));
     }
     s.phase='stopped';
     if(s.data.assignedAt)s.data.releasedAt ||= now();
@@ -357,7 +391,7 @@ async function migrateRuntimeIdle(s:Runtime,assignment:any){
   await save(s);
 }
 
-export async function controllerStatus(user:string){
+export async function controllerStatus(user:string,options:{beforeScheduledStop?:boolean}={}){
  const a=await authRow(user);let s=await getRuntime(user);
  if(!a?.credentials)return {configured:configured(),connected:false,runtime:publicRuntime(s)};
  const usage=await colab(user,'ccu-info');
@@ -391,6 +425,10 @@ export async function controllerStatus(user:string){
         const previous=await db().prepare('SELECT result FROM songyin_jobs WHERE owner=? AND id=?').bind(jobOwner,id).first<{result:string|null}>();
         const old=previous?.result?JSON.parse(previous.result):null;
         if(old?.archived)saved=old;
+        else if(options.beforeScheduledStop){
+          // Keep the Drive metadata importable without making cutoff wait for a large media transfer.
+          saved.archiveError='已到每日關機時間，作品可從儲存區重新收錄。';
+        }
         else if(failures[id])saved.archiveError=failures[id];
         else if(!archivedThisPoll){
           // Finish one transfer at a time. A large result is streamed to R2.

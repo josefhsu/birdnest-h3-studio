@@ -1,0 +1,72 @@
+const issuer = 'https://token.actions.githubusercontent.com';
+const repository = 'josefhsu/birdnest-h3-studio';
+const branch = 'refs/heads/main';
+const repositoryId = '1467646954';
+const ownerId = '152763536';
+const workflow = repository + '/.github/workflows/gpu-schedule.yml@' + branch;
+const allowedEvents = new Set(['schedule', 'workflow_dispatch', 'push']);
+const allowedSubjects = new Set([
+  'repo:' + repository + ':ref:' + branch,
+  'repo:josefhsu@' + ownerId + '/birdnest-h3-studio@' + repositoryId + ':ref:' + branch,
+]);
+export const githubClockUrl = 'https://colab.aiarttw.com/api/gpu-clock/github';
+
+type SigningKey = JsonWebKey & {kid: string};
+let cached: {fetched: number; keys: SigningKey[]} | undefined;
+let refresh: Promise<SigningKey[]> | undefined;
+
+async function signingKey(kid: string) {
+  const elapsed = cached ? Date.now() - cached.fetched : Infinity;
+  const existing = cached?.keys.find(key => key.kid === kid);
+  // A short cooldown limits unknown-key requests while allowing GitHub to rotate its keys.
+  if ((existing && elapsed < 3_600_000) || elapsed < 60_000) return existing;
+  if (!refresh) {
+    refresh = (async () => {
+      const response = await fetch(issuer + '/.well-known/jwks', {
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error('Cannot read GitHub signing keys');
+      const document: {keys: SigningKey[]} = await response.json();
+      const keys = document.keys.filter(key => key.kty === 'RSA' && (!key.use || key.use === 'sig') &&
+        (!key.alg || key.alg === 'RS256') && typeof key.kid === 'string');
+      if (!keys.length) throw new Error('Missing GitHub signing keys');
+      cached = {fetched: Date.now(), keys};
+      return keys;
+    })().finally(() => { refresh = undefined; });
+  }
+  return (await refresh).find(key => key.kid === kid);
+}
+
+function decode(segment: string) {
+  return Uint8Array.from(atob(segment.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+}
+
+export async function verifyGithubClock(request: Request): Promise<boolean> {
+  if (request.url !== githubClockUrl || request.method !== 'POST') return false;
+  const bearer = request.headers.get('authorization');
+  if (!bearer || bearer.length > 16_384) return false;
+  const match = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/i.exec(bearer);
+  if (!match) return false;
+  let header, claims, signature;
+  try {
+    const decoder = new TextDecoder();
+    header = JSON.parse(decoder.decode(decode(match[1])));
+    claims = JSON.parse(decoder.decode(decode(match[2])));
+    signature = decode(match[3]);
+  } catch { return false; }
+  const seconds = Date.now() / 1000;
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || header.kid.length > 200 ||
+      !claims || claims.iss !== issuer || claims.aud !== githubClockUrl || claims.repository !== repository ||
+      claims.repository_id !== repositoryId || claims.repository_owner_id !== ownerId ||
+      claims.workflow_ref !== workflow || claims.ref !== branch || !allowedEvents.has(claims.event_name) ||
+      !allowedSubjects.has(claims.sub) || !Number.isFinite(claims.exp) || claims.exp <= seconds ||
+      !Number.isFinite(claims.nbf) || claims.nbf > seconds + 30 ||
+      !Number.isFinite(claims.iat) || claims.iat > seconds + 30) return false;
+
+  const key = await signingKey(header.kid);
+  if (!key) return false;
+  const algorithm = {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'};
+  const publicKey = await crypto.subtle.importKey('jwk', key, algorithm, false, ['verify']);
+  return crypto.subtle.verify(algorithm, publicKey, signature, new TextEncoder().encode(match[1] + '.' + match[2]));
+}

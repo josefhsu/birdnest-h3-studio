@@ -48,11 +48,23 @@ npm run dev
 
 應用程式使用 Colab CLI 相容的 OAuth 流程。部署方須備妥與該流程和範圍相容的用戶端，且能使用 Colab GPU 與 Drive。管理員在 `/admin` 完成 Google 驗證後，可到「運算」啟動 GPU、掛載自己的 Drive。創作者由 `/creator` 登入。Colab 會依帳號權限、配額與當時容量配發 GPU，環境安裝、模型下載與生成均有可能消耗運算單元。
 
+## 每日 GPU 排程
+
+管理員在「運算 → 每日 GPU 排程」設定每日開機和關機時間，採 24 小時制台北時間（UTC+8）。例如，開機 `23:00`、關機 `01:00` 會在隔日凌晨釋放 GPU。
+
+1. 自架時，展開背景時鐘設定，按「取得安裝程式碼」，複製到自己的 Google Apps Script 新專案。在編輯器選擇 `installGpuClock`，執行並授權一次。等到後台顯示時鐘已連線，即可關閉瀏覽器。Google 約每分鐘檢查一次。
+2. 選擇 GPU、閒置時間與運行上限。要讓既有排程改用這組設定，按「套用目前運算設定」。
+3. 開啟「啟用每日排程」，填入時間並按「儲存排程」。「下次執行」與「最近執行」可查看下一次開關機和最近一次處理結果。
+
+正式站另有 GitHub Actions 時鐘，每五分鐘排程檢查一次，GitHub 忙碌時可能延遲。自架站可直接使用上述 Google 時鐘。若開機時間已過逾 10 分鐘且尚未申請 GPU，工作室會略過這次開機；延遲的關機仍會檢查與釋放當次執行階段。
+
+啟用後從下一個排定時間開始。若 Google 要求同意 Drive 權限，回到「運算」完成授權。閒置釋放與運行上限仍然有效。排定關機時間到達時，工作室會釋放 GPU，執行中的生成可能中斷。
+
 ## 測試
 
 ```bash
 npx tsc --noEmit
-node --experimental-vm-modules --test tests/colab-controller.test.mjs
+node --experimental-vm-modules --test tests/*.test.mjs
 python3 tests/test_watchdog.py
 ```
 

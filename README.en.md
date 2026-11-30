@@ -48,11 +48,23 @@ The production setup expects the **OpenAI Sites** authentication gateway and Clo
 
 The app uses a Colab CLI-compatible OAuth flow. The operator supplies a client compatible with the required flow and scopes, plus access to Colab GPUs and Drive. Verify the Google account at `/admin`, then open Compute to start a GPU and mount Drive. Creators sign in at `/creator`. Allocation depends on account eligibility, quota and current capacity. Setup, model downloads and inference can consume Colab compute units.
 
+## Daily GPU schedule
+
+In the administrator’s Compute page, open **每日 GPU 排程** (Daily GPU schedule). Both times use the 24-hour clock in Taipei (UTC+8). A start at `23:00` and stop at `01:00` releases the GPU the following morning.
+
+1. For a self-hosted deployment, expand the background clock setup, select **取得安裝程式碼** (Get installation script) and copy it into your own new Google Apps Script project. Run `installGpuClock` once in the Apps Script editor and grant access. Once the panel shows a heartbeat, you can close the browser. Google checks the schedule about once a minute.
+2. Choose the GPU, idle timeout and maximum runtime. Select **套用目前運算設定** (Use current compute settings) to update the settings an existing schedule will use.
+3. Turn on the daily schedule, enter both times and select **儲存排程** (Save schedule). The panel shows the next action and the outcome of the most recent run.
+
+The official site also has a GitHub Actions clock scheduled every five minutes. GitHub may delay a run. Self-hosted deployments can use the Google clock above. If the clock is more than ten minutes late and allocation has not started, the studio skips that start. A late stop still checks and releases the applicable session.
+
+Saving schedules the next occurrence. If Google asks for Drive consent, return to Compute to authorize access. Idle shutdown and maximum runtime still apply. A scheduled shutdown releases the GPU and can interrupt a generation in progress.
+
 ## Checks
 
 ```bash
 npx tsc --noEmit
-node --experimental-vm-modules --test tests/colab-controller.test.mjs
+node --experimental-vm-modules --test tests/*.test.mjs
 python3 tests/test_watchdog.py
 ```
 

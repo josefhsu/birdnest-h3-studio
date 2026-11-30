@@ -27,6 +27,7 @@
       $('estimate').innerHTML=rate===undefined?'待查':(rate*estimateMinutes/60).toLocaleString('zh-TW',{maximumFractionDigits:2})+' <small>CU</small>';
       $('estimate-note').textContent=rate===undefined?'此 GPU 的費率尚未核實，無法估算；額度由您手動輸入。':`以 ${estimateMinutes} 分鐘、${rate} CU／小時估算。`;
       try{localStorage.setItem(key,JSON.stringify(state));}catch(_){}
+      document.dispatchEvent(new Event('studio-compute-settings'));
     }
     document.querySelectorAll('[data-gpu]').forEach(button=>button.addEventListener('click',()=>{state.gpu=button.dataset.gpu;render();}));
     $('high-memory').addEventListener('click',()=>{state.highMemory=!state.highMemory;render();});

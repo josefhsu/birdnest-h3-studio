@@ -90,7 +90,56 @@
           <div class="option-row" id="high-memory-option" hidden><div><strong>A100 高 RAM</strong><p>向 Colab 申請較大的主機記憶體，實際規格以配發結果為準。</p></div><button class="switch" id="high-memory" role="switch" aria-label="A100 高 RAM" aria-checked="false" type="button"></button></div><div class="option-row"><div><strong>啟用圖片生成模型</strong><p>提供生圖、改圖功能，預估多需約 10 GB 模型空間。</p></div><button class="switch" id="pictures" role="switch" aria-label="啟用圖片生成模型" aria-checked="false" type="button"></button></div>
           <div class="option-row"><div><strong>模型讀取方式</strong><p>優先使用雲端硬碟的模型快取；實際速度需要測試。</p></div><select class="select" id="cache" aria-label="模型讀取方式"><option value="drive-first">優先 Drive</option><option value="source-first">優先原始來源</option></select></div>
           <div class="option-row"><div><strong>閒置自動釋放</strong><p>預設 15 分鐘；待命時依實際操作計時，關閉網頁仍會自動釋放。</p></div><select class="select" id="idle" aria-label="閒置自動釋放"><option value="0">立即關閉</option><option value="5">5 分鐘</option><option value="15" selected>15 分鐘</option><option value="30">30 分鐘</option><option value="60">60 分鐘</option></select></div>
-        </section></div><!-- /admin-only --><section class="panel" id="storage" data-show-on="storage" aria-labelledby="storage-title">
+        </section></div>
+        <section class="panel gpu-schedule" id="gpu-schedule" data-show-on="compute" aria-labelledby="gpu-schedule-title">
+          <div class="panel-title">
+            <div><h3 id="gpu-schedule-title">每日 GPU 排程</h3><p>依台北時間自動開關 Colab GPU。</p></div>
+            <span id="schedule-state" class="session-tag">讀取中</span>
+          </div>
+          <div class="schedule-clock">
+            <strong>背景時鐘</strong>
+            <p id="schedule-clock-health" role="status">正在確認連線……</p>
+            <p id="schedule-clock-sources"></p>
+            <details id="schedule-clock-setup">
+              <summary>設定 Google 背景時鐘</summary>
+              <ol>
+                <li>取得下方的安裝程式碼並複製。安裝碼限用一次，15 分鐘內有效。</li>
+                <li>開啟 <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">Google Apps Script 新專案</a>，將程式碼貼到 <code>Code.gs</code> 並儲存。</li>
+                <li>選擇 <code>installGpuClock</code>，按「執行」並完成 Google 授權。連線後即可關閉網頁，Google 約每分鐘檢查一次排程。</li>
+              </ol>
+              <button id="schedule-clock-generate" type="button" class="subtle-button">取得安裝程式碼</button>
+              <div id="schedule-clock-installer" hidden>
+                <label for="schedule-clock-script">私人安裝程式碼</label>
+                <textarea id="schedule-clock-script" rows="4" readonly spellcheck="false" autocomplete="off"></textarea>
+                <button id="schedule-clock-copy" type="button" class="subtle-button">複製程式碼</button>
+              </div>
+              <p id="schedule-clock-message" role="status"></p>
+            </details>
+          </div>
+          <form id="gpu-schedule-form" novalidate>
+            <fieldset id="schedule-fields" disabled>
+              <div class="schedule-switch">
+                <label for="schedule-enabled">啟用每日排程</label>
+                <button id="schedule-enabled" type="button" role="switch" class="switch" aria-label="啟用每日排程" aria-checked="false"></button>
+              </div>
+              <div class="schedule-times">
+                <label for="schedule-start">開機時間<input id="schedule-start" type="time" step="60" required></label>
+                <label for="schedule-stop"><span>關機時間 <small id="schedule-overnight" hidden>隔日</small></span><input id="schedule-stop" type="time" step="60" required></label>
+              </div>
+              <div class="schedule-profile">
+                <div><strong>開機使用的設定</strong><p id="schedule-profile"></p></div>
+                <button class="subtle-button" id="schedule-use-settings" type="button">套用目前運算設定</button>
+              </div>
+              <p class="schedule-help">到時會釋放 GPU，執行中的工作可能中斷。閒置或達運行上限時會提早釋放。若 Google 要求 Drive 授權，請回到運算頁完成。</p>
+              <button class="deploy" id="schedule-save" type="submit" disabled>儲存排程</button>
+            </fieldset>
+            <p id="schedule-message" class="schedule-message" role="status"></p>
+          </form>
+          <dl class="schedule-results">
+            <div><dt>下次執行</dt><dd id="schedule-next">—</dd></div>
+            <div><dt>最近執行</dt><dd id="schedule-last">—</dd></div>
+          </dl>
+        </section><!-- /admin-only --><section class="panel" id="storage" data-show-on="storage" aria-labelledby="storage-title">
 <div class="panel-title"><div><h3 id="storage-title">作品儲存藝廊</h3></div><span class="session-tag" id="saved-count">0 件作品</span></div>
 <p class="queue-empty" id="results-empty">完成生成後，作品會顯示在這裡。</p>
 <div class="saved-results" id="saved-results"></div>
@@ -117,9 +166,9 @@
           <label class="range-head" for="runtime-minutes"><span>GPU 運行上限</span><select id="runtime-minutes" class="select" aria-describedby="runtime-limit-help"><option value="0">Colab 預設</option><option value="30">30 分鐘</option><option value="60">1 小時</option><option value="90">1.5 小時</option><option value="120">2 小時</option><option value="180">3 小時</option><option value="240">4 小時</option><option value="300">5 小時</option><option value="360">6 小時</option></select></label><p class="estimate-note" id="runtime-limit-help">設定於下次啟動時套用。從 GPU 配發起計時，閒置時可提早釋放。</p>
         </section>
         <div class="budget-box"><div class="budget-title"><span>參考剩餘額度</span><label class="budget-input"><input id="balance" type="number" min="0" max="99999" step="0.1" value="400" aria-label="手動輸入參考剩餘 CU"> CU</label></div><div class="estimate"><span>預估使用</span><strong id="estimate">0.75 <small>CU</small></strong></div><p class="estimate-note" id="estimate-note">使用 1.5 CU／小時計算；額度由您手動輸入，並非即時資料。</p></div>
-        <div class="google-connect"><button id="google-connect" class="secondary" type="button">連接 Google 帳號</button><span id="google-account" class="file-help"></span></div><form id="google-auth-form" class="google-auth" hidden><p>1. 在 Google 完成授權。使用 Google Colab CLI 的官方授權流程，不會立即啟動 GPU。</p><a id="google-auth-link" class="secondary" target="_blank" rel="noopener noreferrer">開啟 Google 授權</a><label for="google-auth-code">2. 貼上 Google 授權碼或完整回傳網址</label><input id="google-auth-code" type="password" autocomplete="off" spellcheck="false" placeholder="貼上授權碼或網址" required><button class="secondary" id="google-auth-submit" type="submit">完成連接</button><p class="file-help">若 Google 授權後的頁面無法載入，請複製該頁網址列的完整網址，貼到這裡。連接請在 10 分鐘內完成。</p></form><div id="live-usage" class="file-help" aria-live="polite"></div><button class="deploy" id="deploy-runtime" type="button" disabled aria-describedby="deploy-note">啟動所選 GPU <span>↗</span></button><button class="stop-runtime" id="stop-runtime" type="button" hidden>停止並釋放 GPU</button><a class="secondary" id="drive-access" href="#drive-auth" hidden>前往 Drive 授權</a><p class="disabled-note" id="deploy-note">正在檢查 Google 連線狀態……</p><button class="secondary" id="export" type="button">下載設定草稿</button><p class="local-note">連接帳號不啟動 GPU；按下啟動後才開始使用 Colab 資源。</p>
+        <div class="google-connect"><button id="google-connect" class="secondary" type="button">連接 Google 帳號</button><span id="google-account" class="file-help"></span></div><form id="google-auth-form" class="google-auth" hidden><p>1. 在 Google 完成授權。使用 Google Colab CLI 的官方授權流程，不會立即啟動 GPU。</p><a id="google-auth-link" class="secondary" target="_blank" rel="noopener noreferrer">開啟 Google 授權</a><label for="google-auth-code">2. 貼上 Google 授權碼或完整回傳網址</label><input id="google-auth-code" type="password" autocomplete="off" spellcheck="false" placeholder="貼上授權碼或網址" required><button class="secondary" id="google-auth-submit" type="submit">完成連接</button><p class="file-help">若 Google 授權後的頁面無法載入，請複製該頁網址列的完整網址，貼到這裡。連接請在 10 分鐘內完成。</p></form><div id="live-usage" class="file-help" aria-live="polite"></div><button class="deploy" id="deploy-runtime" type="button" disabled aria-describedby="deploy-note">啟動所選 GPU <span>↗</span></button><button class="stop-runtime" id="stop-runtime" type="button" hidden>停止並釋放 GPU</button><a class="secondary" id="drive-access" href="#drive-auth" hidden>前往 Drive 授權</a><p class="disabled-note" id="deploy-note">正在檢查 Google 連線狀態……</p><button class="secondary" id="export" type="button">下載設定草稿</button><p class="local-note">手動啟動與排程開機都會使用 Colab 運算額度。</p>
       </aside><!-- /admin-only --><section class="session-panel panel"><div class="panel-title"><div><span class="step-num">LIVE SESSION</span><h3>生成狀態</h3></div><span id="runtime-stage" class="session-tag">尚未啟動</span></div><div id="runtime-message" class="runtime-message" role="status" aria-live="polite">正在讀取創作服務狀態。</div><!-- admin-only --><p id="runtime-memory" class="file-help" hidden></p><button id="retry-assignment" class="secondary" type="button" hidden>重試這筆 GPU 申請</button><div id="drive-auth" hidden><p>GPU 已啟動。請在 Google 確認 Drive 存取權，再回到鳥巢H3大師。若仍顯示等待，可按下方按鈕重新確認。</p><a id="drive-auth-link" target="_blank" rel="noopener noreferrer">開啟 Google Drive 授權</a><button id="drive-resume" type="button">重新確認 Drive 授權</button></div><!-- /admin-only --><div class="cloud-actions" data-show-on="create history"><button id="sync-jobs" class="secondary" type="button">同步工作至網站</button><button id="run-jobs" class="deploy" type="button" disabled>送出待處理工作 ↗</button></div><section id="generation-progress" class="generation-progress" hidden aria-label="生成進度"><h4>生成進度</h4><ol id="generation-stages"></ol><div id="generation-detail"></div><div id="generation-items"></div></section><!-- admin-only --><pre id="runtime-log" aria-label="執行紀錄" hidden></pre><p class="file-help">作品與模型預設保存至 Drive「Colab H3」。</p><!-- /admin-only --></section><div class="studio-note" data-show-on="create"><span>✳</span><p>讓技術安靜地工作，<br>讓想像大聲一點。</p></div></div></div>
       <footer class="footer"><span>鳥巢H3大師 <b>© 2026</b></span><span>HUMAN IMAGINATION. MACHINE POSSIBILITIES.</span><a href="#overview">BACK TO TOP ↑</a><p class="footer-credit">感謝<strong><a href="https://github.com/dseditor" target="_blank" rel="noopener noreferrer">松音</a></strong>無私分享，提供完整工作流。</p></footer>
 </main></div></div><div id="toast" class="toast" role="status" hidden></div>
-<!-- admin-only --><script src="/settings.js"></script><script src="/gpu-clock.js"></script><!-- /admin-only --><script defer src="/hero-aurora.js"></script><script src="/media-previews.js"></script><script type="module" src="/workspace.js"></script><!-- admin-only --><script type="module" src="/script-lab-editor.js"></script><!-- /admin-only --><script src="/video-editor.js"></script><script src="/results.js"></script><script src="/workspace-navigation.js"></script><script src="/control.js"></script><!-- admin-only --><script src="/generation-queue.js"></script><!-- /admin-only -->
+<!-- admin-only --><script src="/settings.js"></script><script src="/gpu-clock.js"></script><!-- /admin-only --><script defer src="/hero-aurora.js"></script><script src="/media-previews.js"></script><script type="module" src="/workspace.js"></script><!-- admin-only --><script type="module" src="/script-lab-editor.js"></script><!-- /admin-only --><script src="/video-editor.js"></script><script src="/results.js"></script><script src="/workspace-navigation.js"></script><script src="/control.js"></script><!-- admin-only --><script src="/generation-queue.js"></script><script src="/gpu-schedule.js"></script><!-- /admin-only -->
 </body></html>

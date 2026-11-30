@@ -16,3 +16,32 @@ export const scriptLabEntries = sqliteTable('songyin_script_lab_entries', {
   revision: integer('revision').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const gpuSchedule = sqliteTable('songyin_gpu_schedule', {
+  id: integer('id').primaryKey(),
+  owner: text('owner').notNull(),
+  enabled: integer('enabled').notNull(),
+  startTime: text('start_time').notNull(),
+  stopTime: text('stop_time').notNull(),
+  settings: text('settings').notNull(),
+  nextStart: integer('next_start').notNull(),
+  nextStop: integer('next_stop').notNull(),
+  operation: text('operation'),
+  occurrence: integer('occurrence'),
+  target: text('target'),
+  leaseUntil: integer('lease_until').notNull().default(0),
+  retryAt: integer('retry_at').notNull().default(0),
+  failures: integer('failures').notNull().default(0),
+  lastAction: text('last_action'),
+  lastRunAt: integer('last_run_at'),
+  lastMessage: text('last_message').notNull().default(''),
+});
+
+export const gpuClock = sqliteTable('songyin_gpu_clock', {
+  id: integer('id').primaryKey(),
+  owner: text('owner'),
+  pendingNonce: text('pending_nonce'),
+  activeHash: text('active_hash'),
+  googleLastSeenAt: integer('google_last_seen_at'),
+  githubLastSeenAt: integer('github_last_seen_at'),
+});
