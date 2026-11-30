@@ -28,10 +28,12 @@ jobs:
           import json
           import os
           import time
+          import urllib.error
           import urllib.parse
           import urllib.request
 
-          endpoint = 'https://colab.aiarttw.com/api/gpu-clock/github'
+          audience = 'https://colab.aiarttw.com/api/gpu-clock/github'
+          endpoint = 'https://colab-h3-songyin-studio.jojohsu.chatgpt.site/api/gpu-clock/github'
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -40,15 +42,25 @@ jobs:
           http = urllib.request.build_opener(NoRedirect())
           started = time.monotonic()
           while True:
-              token_url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&' + urllib.parse.urlencode({'audience': endpoint})
+              token_url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&' + urllib.parse.urlencode({'audience': audience})
               token_request = urllib.request.Request(token_url, headers={
                   'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN'],
               })
               with http.open(token_request, timeout=20) as response:
                   token = json.load(response)['value']
-              tick = urllib.request.Request(endpoint, method='POST', data=b'', headers={'Authorization': 'Bearer ' + token})
-              with http.open(tick, timeout=255) as response:
-                  status = response.status
+              tick = urllib.request.Request(endpoint, method='POST', data=b'', headers={
+                  'X-H3-GitHub-OIDC': 'Bearer ' + token,
+                  'Content-Type': 'application/json',
+                  'User-Agent': 'BirdnestH3Studio-GitHubClock/1.0',
+              })
+              try:
+                  with http.open(tick, timeout=255) as response:
+                      status = response.status
+              except urllib.error.HTTPError as error:
+                  source = 'studio' if error.headers.get('x-h3-clock') == 'worker' else 'upstream'
+                  if error.headers.get('cf-mitigated') == 'challenge':
+                      source = 'edge-challenge'
+                  raise RuntimeError(f'Clock request returned HTTP {error.code} ({source}).') from None
               if status == 204:
                   break
               if status != 202:
